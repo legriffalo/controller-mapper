@@ -1,6 +1,6 @@
 
 import json
-from inputs import get_gamepad
+from inputs import get_gamepad, devices
 import keyboard
 import math
 import threading
@@ -14,6 +14,9 @@ import math
 import sys
 import pydirectinput
 pydirectinput.FAILSAFE = False
+
+
+
 profile = {
     
 "control_mapping": {
@@ -26,49 +29,40 @@ profile = {
     "RightJoystickX": "MOUSE_X",
     
     # Triggers & Bumpers
-    "LeftTrigger": Button.right,    # Aim / Secondary
-    "RightTrigger": Button.left,    # Fire / Primary
-    "LeftBumper": Key.shift,        # Sprint
+    "LeftTrigger": "right_click",    # Aim / Secondary
+    "RightTrigger": "left_click",    # Fire / Primary
+    "LeftBumper": "shift",        # Sprint
     "RightBumper": "q",             # Abilityaddwdwaaasswwdwdwdwadwdwdwadw
     
     # Face Buttons
-    "A": Key.space,                   # Jump
+    "A": "space",                   # Jump
     "B": "c",                       # Crouch
     "X": "r",                       # Reload
     "Y": "e",                       # Interact
     
     # Utilities
-    "LeftThumb": Key.ctrl,          # Prone
+    "LeftThumb": "ctrl",          # Prone
     "RightThumb": "v",              # Melee
-    "Back": Key.tab,                # Scoreboard
-    "Start": Key.esc,               # Menu
+    "Back": "tab",                # Scoreboard
+    "Start": "esc",               # Menu
     
     # D-Pad (Digital)
     "DPadY": ["1","2"],
     "DPadX": ["3","4"],
 
 },
-"invert-y":False
+"invert-y":False,
+"deadzone1": 0.2,
+"deadzone2":0.15, 
+"sensitivity":8
 }
 
-
-
 class ControllerManager:
+    #This should work for all standard installs - could the cli get packaged with python app?
     def __init__(self):
         # Path to the HidHide CLI (Standard install path)
         self.cli = r"C:\Program Files\Nefarius Software Solutions\HidHide\x64\HidHideCLI.exe"
-
-    # def hide_controller(self):
-    #     """Tell the driver to hide the controller from everyone but Python"""
-    #     try:
-    #         # 1. Add current Python instance to the whitelist
-    #         subprocess.run([f'"{self.cli_path}"', "--app-add", sys.executable], check=True)
-    #         # 2. Enable the 'Cloak'
-    #         subprocess.run([f'"{self.cli_path}"', "--cloak-on"], check=True)
-    #         print("Controller is now hidden from the Game.")
-    #     except Exception as e:
-    #         print(f"Could not hide controller: {e}")
-    
+   
     def hide_controller(self):
     # Use the EXACT path that worked in your terminal
         python_exe = sys.executable
@@ -89,12 +83,9 @@ class ControllerManager:
         """Restore visibility when script closes"""
         print("controller visibility restored")
         subprocess.run([self.cli, "--cloak-off"])
-        
-        
-        
-        
+                   
 class XboxController(object):
-        
+    # this will change based on whast controller hardware output names are   
     INPUT_MAP = {
         'ABS_Y': ('LeftJoystickY', 1),
         'ABS_X': ('LeftJoystickX', 1),
@@ -123,7 +114,9 @@ class XboxController(object):
         self.keyboard = KeyboardController()
         self.mouse = MouseController()
         self.mapping = profile["control_mapping"]
+        self.sensitivity = profile["sensitivity"]
         self.invert = profile["invert-y"]
+        self.deadzone1 = profile["deadzone1"]
         self.active_keys = set()
         self.lock = threading.Lock()
         self.running = True
@@ -149,9 +142,30 @@ class XboxController(object):
             "DPadY": 0,
             "DPadX": 0,
         }
-        
+        self.special_keys = {
+            # Keyboard Specials
+            "shift": Key.shift,
+            "shift_r": Key.shift_r,
+            "ctrl": Key.ctrl,
+            "ctrl_r": Key.ctrl_r,
+            "alt": Key.alt,
+            "alt_gr": Key.alt_gr,
+            "enter": Key.enter,
+            "esc": Key.esc,
+            "space": Key.space,
+            "tab": Key.tab,
+            "backspace": Key.backspace,
+            "caps_lock": Key.caps_lock,
+            "f1": Key.f1, "f2": Key.f2, "f3": Key.f3, "f4": Key.f4,
+            "up": Key.up, "down": Key.down, "left": Key.left, "right": Key.right,
+            "home": Key.home, "end": Key.end, "page_up": Key.page_up, "page_down": Key.page_down,
+            
+            # Mouse Specials
+            "left_click": Button.left,
+            "right_click": Button.right,
+            "middle_click": Button.middle
+        }
     
-        
         self._monitor_thread = threading.Thread(target=self._monitor_controller, args=())
         self._monitor_thread.daemon = True
         self._monitor_thread.start()
@@ -162,7 +176,22 @@ class XboxController(object):
 
     def read(self): # return the buttons/triggers that you care about in this methode
         return self.state
+            
 
+    def get_input_value(self, key_name):
+            """
+            Returns the pynput Key/Button object if required, 
+            otherwise returns the string itself.
+            """
+            if not key_name:
+                return None
+                
+            clean_name = key_name.lower().strip()
+            
+            # Return the pynput object if it's in our special list, 
+            # otherwise return the original string (e.g., "a", "w", "1")
+            return self.special_keys.get(clean_name, key_name)
+        
     def _output_to_keyboard(self):
         while self.running:
             with self.lock:
@@ -186,8 +215,8 @@ class XboxController(object):
                 # but the vector direction is now correct.
                 invert = -1 if self.invert else 1
                 
-                move_x = int(norm_x * 15)
-                move_y = int(norm_y * -15 * invert)
+                move_x = int(norm_x * self.sensitivity)
+                move_y = int(norm_y * -self.sensitivity * invert)
                 # Inside your loop where you handle MOUSE_X/Y
                 # Disable pydirectinput's safety pause (makes it faster)
                 pydirectinput.PAUSE = 0 
@@ -196,11 +225,13 @@ class XboxController(object):
                 # self.mouse.move(move_x, move_y)
                 
             for hardware_key, target in self.mapping.items():
+                if isinstance(target, str):
+                    target = self.get_input_value(target)
+                
                 if target == 0: 
                     continue
                 
                 val = copy_state[hardware_key]
-                
                 if target in ["MOUSE_X", "MOUSE_Y"]:
                     continue 
                 # # 1. Handle Mouse Movement
@@ -216,8 +247,8 @@ class XboxController(object):
                 # 2. Handle Joystick -> Keyboard (Lists)
                 elif isinstance(target, list):
                     neg_key, pos_key = target
-                    self._update_input(neg_key, val < -0.5)
-                    self._update_input(pos_key, val > 0.5)
+                    self._update_input(neg_key, val < -self.deadzone1)
+                    self._update_input(pos_key, val > self.deadzone1)
 
                 # 3. Handle Buttons (Strings, Keys, or Mouse Buttons)
                 else:
@@ -225,20 +256,7 @@ class XboxController(object):
 
             time.sleep(self.sample_rate)
      
-            
-    # def _update_input(self, target, should_press):
-    #     """Unified handler for Keyboard and Mouse buttons"""
-    #     # Check if target is a pynput.mouse.Button
-    #     is_mouse_button = isinstance(target, Button)
-    #     controller = self.mouse if is_mouse_button else self.keyboard
-        
-    #     if should_press and target not in self.active_keys:
-    #         controller.press(target)
-    #         self.active_keys.add(target)
-    #     elif not should_press and target in self.active_keys:
-    #         controller.release(target)
-    #         self.active_keys.remove(target)
-  
+             
     def _update_input(self, target, should_be_down):
         """
         Handles holding keys/buttons. 
